@@ -157,32 +157,40 @@ bool takePhoto() {
 }
 
 // Получить список файлов на SD
+#include <vector>
+#include <algorithm>
+
 String getPhotoList() {
-  String html = "<h2>Фотографии</h2><ul>";
+  std::vector<String> photoFiles;
   File root = SD_MMC.open("/");
   if (!root) {
-    html += "<li>Ошибка открытия корня SD</li>";
-    return html;
+    return "<li>Ошибка открытия корня SD</li>";
   }
 
   File file = root.openNextFile();
   while (file) {
     String fileName = file.name();
-    // Удаляем начальный '/' только если он есть
     if (fileName.startsWith("/")) {
       fileName = fileName.substring(1);
     }
-
-    if (fileName.endsWith(".jpg")) {
-      html += "<li>";
-      html += "<a href='/view?file=" + fileName + "'>" + fileName + "</a> ";
-      html += "<a href='/download?file=" + fileName + "'><button>Скачать</button></a> ";
-      html += "<a href='/delete?file=" + fileName + "' onclick='return confirm(\"Удалить?\")'><button>Удалить</button></a>";
-      html += "</li>";
+    if (fileName.endsWith(".jpg") && fileName.startsWith("photo_")) {
+      photoFiles.push_back(fileName);
     }
     file = root.openNextFile();
   }
   root.close();
+
+  // Сортируем по убыванию: самые свежие — первые
+  std::sort(photoFiles.begin(), photoFiles.end(), std::greater<String>());
+
+  String html = "<h2>Фотографии (" + String(photoFiles.size()) + ")</h2><ul>";
+  for (const auto& fileName : photoFiles) {
+    html += "<li>";
+    html += "<a href='/view?file=" + fileName + "'>" + fileName + "</a> ";
+    html += "<a href='/download?file=" + fileName + "'><button>Скачать</button></a> ";
+    html += "<a href='/delete?file=" + fileName + "' onclick='return confirm(\"Удалить?\")'><button>Удалить</button></a>";
+    html += "</li>";
+  }
   html += "</ul>";
   return html;
 }
