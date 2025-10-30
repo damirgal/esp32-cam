@@ -63,15 +63,17 @@ void initCamera() {
   config.pixel_format = PIXFORMAT_JPEG;
 
   // Качество изображения
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
+
   if (psramFound()) {
     config.frame_size = FRAMESIZE_UXGA; // 1600x1200
     config.jpeg_quality = 10;
-    config.fb_count = 2;
   } else {
     config.frame_size = FRAMESIZE_SVGA; // 800x600
     config.jpeg_quality = 12;
-    config.fb_count = 1;
   }
+  config.fb_count = 1; // ← Ключевое изменение!
 
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
