@@ -1,0 +1,332 @@
+#include "esp_camera.h"
+#include "WiFi.h"
+#include "FS.h"
+#include "SD_MMC.h" // Используем SD_MMC для 1-линейного режима (часто используется в ESP32-CAM)
+#include <WebServer.h>
+#include "time.h"
+
+// Настройки Wi-Fi
+const char* WIFI_SSID = "WIFI_SSID";
+const char* WIFI_PASS = "WIFI_PASS";
+// Настройки времени
+const char* ntpServer = "pool.ntp.org";
+const long gmtOffset_sec = 5 * 3600;    // Например, Москва: UTC+3
+const int daylightOffset_sec = 0;       // Без летнего времени (или 3600, если нужно)
+
+// Пины камеры ESP32-CAM (AI-Thinker)
+#define PWDN_GPIO_NUM     32
+#define RESET_GPIO_NUM    -1
+#define XCLK_GPIO_NUM      0
+#define SIOD_GPIO_NUM     26
+#define SIOC_GPIO_NUM     27
+#define Y9_GPIO_NUM       35
+#define Y8_GPIO_NUM       34
+#define Y7_GPIO_NUM       39
+#define Y6_GPIO_NUM       36
+#define Y5_GPIO_NUM       21
+#define Y4_GPIO_NUM       19
+#define Y3_GPIO_NUM       18
+#define Y2_GPIO_NUM        5
+#define VSYNC_GPIO_NUM    25
+#define HREF_GPIO_NUM     23
+#define PCLK_GPIO_NUM     22
+
+WebServer server(80);
+
+// Таймер для таймлапса
+unsigned long lastCapture = 0;
+const unsigned long captureInterval = 1800 * 1000; // 1800 секунд
+
+
+// Инициализация камеры
+void initCamera() {
+  camera_config_t config;
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer = LEDC_TIMER_0;
+  config.pin_d0 = Y2_GPIO_NUM;
+  config.pin_d1 = Y3_GPIO_NUM;
+  config.pin_d2 = Y4_GPIO_NUM;
+  config.pin_d3 = Y5_GPIO_NUM;
+  config.pin_d4 = Y6_GPIO_NUM;
+  config.pin_d5 = Y7_GPIO_NUM;
+  config.pin_d6 = Y8_GPIO_NUM;
+  config.pin_d7 = Y9_GPIO_NUM;
+  config.pin_xclk = XCLK_GPIO_NUM;
+  config.pin_pclk = PCLK_GPIO_NUM;
+  config.pin_vsync = VSYNC_GPIO_NUM;
+  config.pin_href = HREF_GPIO_NUM;
+  config.pin_sscb_sda = SIOD_GPIO_NUM;
+  config.pin_sscb_scl = SIOC_GPIO_NUM;
+  config.pin_pwdn = PWDN_GPIO_NUM;
+  config.pin_reset = RESET_GPIO_NUM;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
+
+  // Качество изображения
+  if (psramFound()) {
+    config.frame_size = FRAMESIZE_UXGA; // 1600x1200
+    config.jpeg_quality = 10;
+    config.fb_count = 2;
+  } else {
+    config.frame_size = FRAMESIZE_SVGA; // 800x600
+    config.jpeg_quality = 12;
+    config.fb_count = 1;
+  }
+
+  esp_err_t err = esp_camera_init(&config);
+  if (err != ESP_OK) {
+    Serial.printf("Ошибка инициализации камеры: 0x%x", err);
+    return;
+  }
+}
+
+// Найти следующий номер фото на основе существующих файлов
+int findNextPhotoNumber() {
+  int maxNum = 0;
+  File root = SD_MMC.open("/");
+  if (!root) return 0;
+
+  File file = root.openNextFile();
+  while (file) {
+    String name = file.name();
+    if (name.startsWith("/photo") && name.endsWith(".jpg")) {
+      // Извлекаем номер: "/photo0067.jpg" → "0067" → 67
+      String numStr = name.substring(6, name.length() - 4); // убираем "/photo" и ".jpg"
+      if (numStr.length() <= 4) {
+        int num = numStr.toInt();
+        if (num > maxNum) maxNum = num;
+      }
+    }
+    file = root.openNextFile();
+  }
+  root.close();
+  return maxNum + 1;
+}
+
+// Генерация имени файла: photo0001.jpg
+String genFileName() {
+  time_t now = time(nullptr);
+  struct tm timeinfo;
+  localtime_r(&now, &timeinfo);
+
+  char filename[40];
+  strftime(filename, sizeof(filename), "/photo_%Y-%m-%d_%H%M%S.jpg", &timeinfo);
+  return String(filename);
+}
+
+// Сделать фото и сохранить на SD
+bool takePhoto() {
+  time_t now = time(nullptr);
+  if (now < 1000000000) {
+    Serial.println("❌ Время не синхронизировано, фото не делаем");
+    return false;
+  }
+  camera_fb_t * fb = NULL;
+  bool ok = false;
+
+  fb = esp_camera_fb_get();
+  if (!fb) {
+    Serial.println("Ошибка получения кадра");
+    return false;
+  }
+
+  String path = genFileName();
+  fs::FS &fs = SD_MMC;
+  File file = fs.open(path.c_str(), FILE_WRITE);
+  if (!file) {
+    Serial.println("Ошибка открытия файла для записи");
+    esp_camera_fb_return(fb);
+    return false;
+  }
+
+  file.write(fb->buf, fb->len);
+  file.close();
+  esp_camera_fb_return(fb);
+  Serial.println("Фото сохранено: " + path);
+  return true;
+}
+
+// Получить список файлов на SD
+String getPhotoList() {
+  String html = "<h2>Фотографии</h2><ul>";
+  File root = SD_MMC.open("/");
+  if (!root) {
+    html += "<li>Ошибка открытия корня SD</li>";
+    return html;
+  }
+
+  File file = root.openNextFile();
+  while (file) {
+    String fileName = file.name();
+    // Удаляем начальный '/' только если он есть
+    if (fileName.startsWith("/")) {
+      fileName = fileName.substring(1);
+    }
+
+    if (fileName.endsWith(".jpg")) {
+      html += "<li>";
+      html += "<a href='/view?file=" + fileName + "'>" + fileName + "</a> ";
+      html += "<a href='/download?file=" + fileName + "'><button>Скачать</button></a> ";
+      html += "<a href='/delete?file=" + fileName + "' onclick='return confirm(\"Удалить?\")'><button>Удалить</button></a>";
+      html += "</li>";
+    }
+    file = root.openNextFile();
+  }
+  root.close();
+  html += "</ul>";
+  return html;
+}
+
+// Обработчики веб-сервера
+void handleRoot() {
+  String html = "<html><head>";
+  html += "<meta charset=\"UTF-8\">";
+  html += "<title>ESP32-CAM Таймлапс</title>";
+  html += "</head><body>";
+  html += "<h1>ESP32-CAM Таймлапс</h1>";
+  html += "<p><a href='/capture'><button>Сделать фото</button></a></p>";
+  html += getPhotoList();
+  html += "</body></html>";
+  server.send(200, "text/html; charset=utf-8", html);
+}
+
+void handleCapture() {
+  if (takePhoto()) {
+    server.send(200, "text/plain", "Фото сделано!");
+  } else {
+    server.send(500, "text/plain", "Ошибка съёмки");
+  }
+}
+
+void handleView() {
+  String filename = server.arg("file");
+  if (filename == "" || !filename.endsWith(".jpg")) {
+    server.send(400, "text/plain", "Неверное имя файла");
+    return;
+  }
+
+  String path = "/" + filename;
+  if (!SD_MMC.exists(path.c_str())) {
+    server.send(404, "text/plain", "Файл не найден");
+    return;
+  }
+
+  File file = SD_MMC.open(path.c_str(), FILE_READ);
+  if (!file) {
+    server.send(500, "text/plain", "Ошибка открытия файла");
+    return;
+  }
+
+  server.streamFile(file, "image/jpeg");
+  file.close();
+}
+
+void handleDownload() {
+  String filename = server.arg("file");
+  if (filename == "" || !filename.endsWith(".jpg")) {
+    server.send(400, "text/plain", "Неверное имя файла");
+    return;
+  }
+
+  String path = "/" + filename;
+  if (!SD_MMC.exists(path.c_str())) {
+    server.send(404, "text/plain", "Файл не найден");
+    return;
+  }
+
+  File file = SD_MMC.open(path.c_str(), FILE_READ);
+  if (!file) {
+    server.send(500, "text/plain", "Ошибка открытия файла");
+    return;
+  }
+
+  // Устанавливаем заголовки
+  server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
+  server.sendHeader("Content-Type", "image/jpeg");
+  server.sendHeader("Content-Length", String(file.size()));
+  server.send(200);
+
+  // Отправляем файл по частям
+  uint8_t buffer[1024];
+  size_t bytesRead;
+  while (file.available()) {
+    bytesRead = file.read(buffer, sizeof(buffer));
+    server.client().write(buffer, bytesRead);
+  }
+
+  file.close();
+}
+
+void handleDelete() {
+  String filename = server.arg("file");
+  if (filename == "" || !filename.endsWith(".jpg")) {
+    server.send(400, "text/plain", "Неверное имя файла");
+    return;
+  }
+
+  String path = "/" + filename;
+  if (SD_MMC.exists(path.c_str())) {
+    SD_MMC.remove(path.c_str());
+    server.send(200, "text/plain", "Файл удалён");
+  } else {
+    server.send(404, "text/plain", "Файл не найден");
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println("Старт...");
+
+  // Инициализация SD-карты
+  if (!SD_MMC.begin()) {
+    Serial.println("Ошибка инициализации SD");
+    return;
+  }
+
+  // Инициализация камеры
+  initCamera();
+
+  // Подключение к Wi-Fi
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nWi-Fi подключён");
+  Serial.print("IP: ");
+  Serial.println(WiFi.localIP());
+
+    // Настройка NTP
+  configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
+  Serial.println("Ожидание синхронизации времени...");
+  time_t now = time(nullptr);
+  while (now < 1000000000) { // ждём, пока время не станет валидным
+    delay(500);
+    Serial.print(".");
+    now = time(nullptr);
+  }
+  struct tm timeinfo;
+  localtime_r(&now, &timeinfo);
+  Serial.println("");
+  Serial.print("Текущее время: ");
+  Serial.println(asctime(&timeinfo));
+
+
+  // Настройка веб-сервера
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/capture", HTTP_GET, handleCapture);
+  server.on("/view", HTTP_GET, handleView);
+  server.on("/download", HTTP_GET, handleDownload);
+  server.on("/delete", HTTP_GET, handleDelete);
+  server.begin();
+}
+
+void loop() {
+  server.handleClient();
+
+  // Таймлапс: фото каждые 10 секунд
+  if (millis() - lastCapture > captureInterval) {
+    takePhoto();
+    lastCapture = millis();
+  }
+}
