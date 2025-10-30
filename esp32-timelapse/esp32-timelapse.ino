@@ -8,6 +8,7 @@
 // Настройки Wi-Fi
 const char* WIFI_SSID = "WIFI_SSID";
 const char* WIFI_PASS = "WIFI_PASS";
+
 // Настройки времени
 const char* ntpServer = "pool.ntp.org";
 const long gmtOffset_sec = 5 * 3600;    // Например, Москва: UTC+3
@@ -201,28 +202,28 @@ void handleRoot() {
 
 void handleCapture() {
   if (takePhoto()) {
-    server.send(200, "text/plain", "Фото сделано!");
+    server.send(200, "text/plain", "Photo taken!");
   } else {
-    server.send(500, "text/plain", "Ошибка съёмки");
+    server.send(500, "text/plain", "Error");
   }
 }
 
 void handleView() {
   String filename = server.arg("file");
   if (filename == "" || !filename.endsWith(".jpg")) {
-    server.send(400, "text/plain", "Неверное имя файла");
+    server.send(400, "text/plain", "Invalid file name");
     return;
   }
 
   String path = "/" + filename;
   if (!SD_MMC.exists(path.c_str())) {
-    server.send(404, "text/plain", "Файл не найден");
+    server.send(404, "text/plain", "File not found");
     return;
   }
 
   File file = SD_MMC.open(path.c_str(), FILE_READ);
   if (!file) {
-    server.send(500, "text/plain", "Ошибка открытия файла");
+    server.send(500, "text/plain", "File opening error");
     return;
   }
 
@@ -233,19 +234,19 @@ void handleView() {
 void handleDownload() {
   String filename = server.arg("file");
   if (filename == "" || !filename.endsWith(".jpg")) {
-    server.send(400, "text/plain", "Неверное имя файла");
+    server.send(400, "text/plain", "Invalid file name");
     return;
   }
 
   String path = "/" + filename;
   if (!SD_MMC.exists(path.c_str())) {
-    server.send(404, "text/plain", "Файл не найден");
+    server.send(404, "text/plain", "File not found");
     return;
   }
 
   File file = SD_MMC.open(path.c_str(), FILE_READ);
   if (!file) {
-    server.send(500, "text/plain", "Ошибка открытия файла");
+    server.send(500, "text/plain", "File opening error");
     return;
   }
 
@@ -269,16 +270,16 @@ void handleDownload() {
 void handleDelete() {
   String filename = server.arg("file");
   if (filename == "" || !filename.endsWith(".jpg")) {
-    server.send(400, "text/plain", "Неверное имя файла");
+    server.send(400, "text/plain", "Invalid file name");
     return;
   }
 
   String path = "/" + filename;
   if (SD_MMC.exists(path.c_str())) {
     SD_MMC.remove(path.c_str());
-    server.send(200, "text/plain", "Файл удалён");
+    server.send(200, "text/plain", "File deleted");
   } else {
-    server.send(404, "text/plain", "Файл не найден");
+    server.send(404, "text/plain", "File not found");
   }
 }
 
