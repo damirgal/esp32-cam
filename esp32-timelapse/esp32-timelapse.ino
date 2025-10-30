@@ -106,15 +106,108 @@ int findNextPhotoNumber() {
   return maxNum + 1;
 }
 
+// Вспомогательная функция: проверка окончания без учёта регистра
+bool endsWithIgnoreCase(const String& str, const String& suffix) {
+  if (str.length() < suffix.length()) return false;
+  String end = str.substring(str.length() - suffix.length());
+  end.toLowerCase();
+  String suf = suffix;
+  suf.toLowerCase();
+  return end == suf;
+}
+
 // Генерация имени файла: photo0001.jpg
 String genFileName() {
   time_t now = time(nullptr);
   struct tm timeinfo;
   localtime_r(&now, &timeinfo);
 
-  char filename[40];
-  strftime(filename, sizeof(filename), "/photo_%Y-%m-%d_%H%M%S.jpg", &timeinfo);
+  // Формируем имя папки: /2025-10-30
+  char dateStr[11];
+  strftime(dateStr, sizeof(dateStr), "%Y-%m-%d", &timeinfo);
+  String folder = "/" + String(dateStr);
+
+  // Создаём папку, если её нет
+  if (!SD_MMC.exists(folder.c_str())) {
+    if (!SD_MMC.mkdir(folder.c_str())) {
+      Serial.println("⚠️ Не удалось создать папку: " + folder);
+    }
+  }
+
+  // Полное имя файла: photo_2025-10-30_221123.jpg
+  char filename[64];
+  strftime(filename, sizeof(filename), "/%Y-%m-%d/photo_%Y-%m-%d_%H%M%S.jpg", &timeinfo);
+
   return String(filename);
+}
+
+// Вспомогательная функция — получить сегодняшнюю дату
+String getCurrentDateStr() {
+  time_t now = time(nullptr);
+  if (now < 1000000000) return "unknown";
+  struct tm timeinfo;
+  localtime_r(&now, &timeinfo);
+  char buf[11];
+  strftime(buf, sizeof(buf), "%Y-%m-%d", &timeinfo);
+  return String(buf);
+}
+
+// Функция для получения списка фото за конкретную дату
+String getPhotosForDate(const String& dateFolder) {
+  String path = "/" + dateFolder;
+  Serial.println("📂 Проверка каталога: " + path);
+
+  if (!SD_MMC.exists(path.c_str())) {
+    Serial.println("❌ Каталог НЕ существует");
+    return "<p>Папка не найдена</p>";
+  }
+
+  File dir = SD_MMC.open(path.c_str());
+  if (!dir) {
+    Serial.println("❌ Не удалось открыть объект");
+    return "<p>Ошибка открытия</p>";
+  }
+
+  if (!dir.isDirectory()) {
+    Serial.println("❌ Это НЕ каталог! (возможно, файл)");
+    dir.close();
+    return "<p>Объект не является папкой</p>";
+  }
+
+  Serial.println("✅ Каталог открыт. Перечисление файлов:");
+
+  std::vector<String> files;
+  File file = dir.openNextFile();
+  int total = 0;
+  while (file) {
+    total++;
+    String name = file.name();
+    Serial.println("📄 Найден: [" + name + "]");
+
+    if (endsWithIgnoreCase(name, ".jpg")) {
+      files.push_back(name); // ← ИСПРАВЛЕНО: не нужно искать слэш!
+    }
+    file = dir.openNextFile();
+  }
+  dir.close();
+
+  Serial.println("📈 Всего файлов в цикле: " + String(total));
+  Serial.println("📸 Подошло JPG: " + String(files.size()));
+
+  // Сортируем по убыванию (самые свежие — первые)
+  std::sort(files.begin(), files.end(), std::greater<String>());
+
+  String html = "<h2>Фото за " + dateFolder + " (" + String(files.size()) + ")</h2><ul>";
+  for (const auto& fname : files) {
+    String fullFilePath = dateFolder + "/" + fname; // "2025-10-30/photo_2025-10-30_143022.jpg"
+    html += "<li>";
+    html += "<a href='/view?file=" + fullFilePath + "'>" + fname + "</a> ";
+    html += "<a href='/download?file=" + fullFilePath + "'><button>Скачать</button></a> ";
+    html += "<a href='/delete?file=" + fullFilePath + "' onclick='return confirm(\"Удалить?\")'><button>Удалить</button></a>";
+    html += "</li>";
+  }
+  html += "</ul>";
+  return html;
 }
 
 // Сделать фото и сохранить на SD
@@ -142,6 +235,8 @@ bool takePhoto() {
   }
 
   String path = genFileName();
+  //Serial.println("put sohranenia " + path); // ← ДОБАВЬТЕ ЭТУ СТРОКУ
+
   File file = SD_MMC.open(path.c_str(), FILE_WRITE);
   if (!file) {
     esp_camera_fb_return(fb);
@@ -195,15 +290,80 @@ String getPhotoList() {
   return html;
 }
 
+// Страница /archive — список папок-дат
+void handleArchive() {
+  File root = SD_MMC.open("/");
+  if (!root) {
+    server.send(500, "text/html; charset=utf-8", "<h2>Ошибка открытия SD</h2>");
+    return;
+  }
+
+  std::vector<String> dateFolders;
+  File entry = root.openNextFile();
+  while (entry) {
+    if (entry.isDirectory()) {
+      String name = entry.name();
+      if (name.startsWith("/")) name = name.substring(1);
+      // Проверяем формат: YYYY-MM-DD
+      if (name.length() == 10 && 
+          name[4] == '-' && name[7] == '-' &&
+          isdigit(name[0]) && isdigit(name[1]) && isdigit(name[2]) && isdigit(name[3]) &&
+          isdigit(name[5]) && isdigit(name[6]) &&
+          isdigit(name[8]) && isdigit(name[9])) {
+        dateFolders.push_back(name);
+      }
+    }
+    entry = root.openNextFile();
+  }
+  root.close();
+
+  // Сортируем по убыванию: свежие даты — сверху
+  std::sort(dateFolders.begin(), dateFolders.end(), std::greater<String>());
+
+  String html = "<html><head><meta charset='utf-8'><title>Архив</title></head><body>";
+  html += "<h1>Архив по датам</h1>";
+  html += "<p><a href='/'>← На главную</a></p>";
+  html += "<ul>";
+  for (const auto& date : dateFolders) {
+    html += "<li><a href='/day?date=" + date + "'>" + date + "</a></li>";
+  }
+  html += "</ul>";
+  html += "</body></html>";
+  server.send(200, "text/html; charset=utf-8", html);
+}
+
+// Обработчик /day
+void handleDay() {
+  String date = server.arg("date");
+  if (date == "") {
+    server.send(400, "text/plain; charset=utf-8", "Не указана дата");
+    return;
+  }
+
+  // Простая проверка формата (можно усилить)
+  if (date.length() != 10 || date[4] != '-' || date[7] != '-') {
+    server.send(400, "text/plain; charset=utf-8", "Неверный формат даты");
+    return;
+  }
+
+  String html = "<html><head><meta charset='utf-8'><title>" + date + "</title></head><body>";
+  html += "<h1>Фото за " + date + "</h1>";
+  html += "<p><a href='/archive'>← К архиву</a> | <a href='/'>На главную</a></p>";
+  html += getPhotosForDate(date);
+  html += "</body></html>";
+  server.send(200, "text/html; charset=utf-8", html);
+}
+
 // Обработчики веб-сервера
 void handleRoot() {
-  String html = "<html><head>";
-  html += "<meta charset=\"UTF-8\">";
-  html += "<title>ESP32-CAM Таймлапс</title>";
-  html += "</head><body>";
+  String today = getCurrentDateStr();
+  String html = "<html><head><meta charset='utf-8'><title>ESP32-CAM Таймлапс</title></head><body>";
   html += "<h1>ESP32-CAM Таймлапс</h1>";
   html += "<p><a href='/capture'><button>Сделать фото</button></a></p>";
-  html += getPhotoList();
+
+  html += getPhotosForDate(today);
+
+  html += "<p><a href='/archive'>📁 Архив по датам</a></p>";
   html += "</body></html>";
   server.send(200, "text/html; charset=utf-8", html);
 }
@@ -343,6 +503,8 @@ void setup() {
   server.on("/view", HTTP_GET, handleView);
   server.on("/download", HTTP_GET, handleDownload);
   server.on("/delete", HTTP_GET, handleDelete);
+  server.on("/archive", HTTP_GET, handleArchive);
+  server.on("/day", HTTP_GET, handleDay); // ← добавьте эту строку
   server.begin();
 }
 
