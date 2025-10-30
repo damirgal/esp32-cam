@@ -120,12 +120,20 @@ String genFileName() {
 bool takePhoto() {
   time_t now = time(nullptr);
   if (now < 1000000000) {
-    Serial.println("❌ Время не синхронизировано, фото не делаем");
+    Serial.println("❌ Время не синхронизировано");
     return false;
   }
-  camera_fb_t * fb = NULL;
-  bool ok = false;
 
+  // Отбрасываем текущий кадр (он "старый")
+  camera_fb_t * fb = esp_camera_fb_get();
+  if (fb) {
+    esp_camera_fb_return(fb);
+  }
+
+  // Даём камере время обновиться (опционально)
+  delay(100); // 100 мс — достаточно для 10–15 FPS
+
+  // Получаем "свежий" кадр
   fb = esp_camera_fb_get();
   if (!fb) {
     Serial.println("Ошибка получения кадра");
@@ -133,11 +141,10 @@ bool takePhoto() {
   }
 
   String path = genFileName();
-  fs::FS &fs = SD_MMC;
-  File file = fs.open(path.c_str(), FILE_WRITE);
+  File file = SD_MMC.open(path.c_str(), FILE_WRITE);
   if (!file) {
-    Serial.println("Ошибка открытия файла для записи");
     esp_camera_fb_return(fb);
+    Serial.println("Ошибка открытия файла");
     return false;
   }
 
