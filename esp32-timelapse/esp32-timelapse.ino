@@ -242,37 +242,44 @@ void handleView() {
 void handleDownload() {
   String filename = server.arg("file");
   if (filename == "" || !filename.endsWith(".jpg")) {
-    server.send(400, "text/plain", "Invalid file name");
+    server.send(400, "text/plain; charset=utf-8", "Неверное имя файла");
     return;
   }
 
   String path = "/" + filename;
   if (!SD_MMC.exists(path.c_str())) {
-    server.send(404, "text/plain", "File not found");
+    server.send(404, "text/plain; charset=utf-8", "Файл не найден");
     return;
   }
 
   File file = SD_MMC.open(path.c_str(), FILE_READ);
   if (!file) {
-    server.send(500, "text/plain", "File opening error");
+    server.send(500, "text/plain; charset=utf-8", "Ошибка открытия файла");
     return;
   }
 
-  // Устанавливаем заголовки
-  server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
-  server.sendHeader("Content-Type", "image/jpeg");
-  server.sendHeader("Content-Length", String(file.size()));
-  server.send(200);
+  // Формируем HTTP-ответ вручную
+  String response = "HTTP/1.1 200 OK\r\n";
+  response += "Content-Type: image/jpeg\r\n";
+  response += "Content-Length: " + String(file.size()) + "\r\n";
+  response += "Content-Disposition: attachment; filename=\"" + filename + "\"\r\n";
+  response += "Connection: close\r\n";
+  response += "\r\n";
 
-  // Отправляем файл по частям
+  // Отправляем заголовки
+  server.client().write(response.c_str(), response.length());
+
+  // Отправляем файл
   uint8_t buffer[1024];
   size_t bytesRead;
   while (file.available()) {
-    bytesRead = file.read(buffer, sizeof(buffer));
+    size_t toRead = std::min((size_t)file.available(), sizeof(buffer));
+    bytesRead = file.read(buffer, toRead);
     server.client().write(buffer, bytesRead);
   }
 
   file.close();
+  // Соединение закроется автоматически
 }
 
 void handleDelete() {
