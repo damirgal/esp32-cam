@@ -467,6 +467,25 @@ void handleDelete() {
   }
 }
 
+void flipCamera(bool vertical, bool horizontal) {
+  // Получаем указатель на сенсор
+  sensor_t * s = esp_camera_sensor_get();
+  if (s == NULL) return;
+
+  // Включаем/выключаем отражение
+  if (vertical) {
+    s->set_vflip(s, 1);   // переворот сверху вниз
+  } else {
+    s->set_vflip(s, 0);
+  }
+
+  if (horizontal) {
+    s->set_hmirror(s, 1); // зеркальное отражение (влево-вправо)
+  } else {
+    s->set_hmirror(s, 0);
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("Старт...");
@@ -479,6 +498,9 @@ void setup() {
 
   // Инициализация камеры
   initCamera();
+
+  // Переворачиваем изображение сверху вниз
+  flipCamera(true, false); // (вертикально, горизонтально)
 
   // Подключение к Wi-Fi
   WiFi.begin(WIFI_SSID, WIFI_PASS);
