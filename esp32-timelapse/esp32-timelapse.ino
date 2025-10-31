@@ -2,8 +2,17 @@
 #include "WiFi.h"
 #include "FS.h"
 #include "SD_MMC.h" // Используем SD_MMC для 1-линейного режима (часто используется в ESP32-CAM)
+#define USE_SD_MMC
+#include <ESP32FtpServer.h>
 #include <WebServer.h>
 #include "time.h"
+
+
+// Настройки FTP
+#define FTP_USER "esp32"
+#define FTP_PASS "cam123"
+
+FtpServer ftpSrv;
 
 // Настройки Wi-Fi
 const char* WIFI_SSID = "WIFI_SSID";
@@ -496,6 +505,11 @@ void setup() {
   Serial.print("Текущее время: ");
   Serial.println(asctime(&timeinfo));
 
+  // >>> ДОБАВЬТЕ ЭТО ПРЯМО ПЕРЕД server.begin(); <<<
+  // ЗАПУСК FTP — только логин и пароль!
+  ftpSrv.begin(FTP_USER, FTP_PASS); // ← БЕЗ SD_MMC!
+  Serial.println("FTP сервер запущен: ftp://" + WiFi.localIP().toString());
+
 
   // Настройка веб-сервера
   server.on("/", HTTP_GET, handleRoot);
@@ -509,6 +523,9 @@ void setup() {
 }
 
 void loop() {
+  // >>> Обязательно: обработка FTP <<<
+  ftpSrv.handleFTP();
+
   server.handleClient();
 
   // Таймлапс: фото каждые 10 секунд
