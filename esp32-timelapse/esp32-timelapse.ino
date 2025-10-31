@@ -366,7 +366,10 @@ void handleDay() {
 // Обработчики веб-сервера
 void handleRoot() {
   String today = getCurrentDateStr();
-  String html = "<html><head><meta charset='utf-8'><title>ESP32-CAM Таймлапс</title></head><body>";
+  String html = "<head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1.0'><title>ESP32-CAM</title>";
+  html += "<style>body { font-family: Arial, sans-serif; padding: 10px; }";
+  html += "button { font-size: 14px; padding: 8px; margin: 5px; }";
+  html += "ul { padding-left: 10px; }</style></head><body>";
   html += "<h1>ESP32-CAM Таймлапс</h1>";
   html += "<p><a href='/capture'><button>Сделать фото</button></a></p>";
 
